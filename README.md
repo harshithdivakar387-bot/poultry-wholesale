@@ -68,6 +68,10 @@ Runs on `http://localhost:5173` and proxies `/api` to the backend. Log in with t
 - **New bill** — add multiple product lines (qty × rate, editable), plus a whole-bill discount (flat ₹ or %). Optional walk-in customer name/phone. "Save & send via WhatsApp" sends an itemized message the same way as wholesale.
 - **Retail overview** — revenue, bill count, average bill value, and a by-product breakdown (quantity + revenue), fully separate from wholesale numbers.
 
+### Expenditure
+- **Types** — each is Profitable or Non-profitable, and can have optional **subcategories** (e.g. Labour → Labour 1, Labour 2). A subcategory follows its type's category, and its amounts are included in the type's total.
+- **Deleting a subcategory** keeps its entries under the type with no subcategory. Deleting a type deletes its subcategories and all its entries.
+
 ## 4. Deploying
 
 - Backend: any Node host (Render, Railway, a VPS) + MongoDB Atlas free tier. Set the same env vars there.

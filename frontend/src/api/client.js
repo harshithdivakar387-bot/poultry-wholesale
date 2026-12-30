@@ -109,6 +109,11 @@ export const api = {
     request('/expenditure/types', { method: 'POST', body: JSON.stringify(payload) }),
   deleteExpenditureType: (id) => request(`/expenditure/types/${id}`, { method: 'DELETE' }),
 
+  createExpenditureSubcategory: (typeId, name) =>
+    request(`/expenditure/types/${typeId}/subcategories`, { method: 'POST', body: JSON.stringify({ name }) }),
+  deleteExpenditureSubcategory: (typeId, subId) =>
+    request(`/expenditure/types/${typeId}/subcategories/${subId}`, { method: 'DELETE' }),
+
   getExpenditures: (params = {}) => {
     const qs = new URLSearchParams(params).toString();
     return request(`/expenditure${qs ? `?${qs}` : ''}`);

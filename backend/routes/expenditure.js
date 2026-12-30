@@ -10,20 +10,33 @@ router.use(requireAuth);
 
 // ---------- expenditure types ----------
 
-// List all expenditure types with entry count + total spent per type
+// List all expenditure types with entry count + total spent, per type and per subcategory
 router.get('/types', async (req, res) => {
   try {
     const types = await ExpenditureType.find({ owner: req.userId }).sort({ name: 1 }).lean();
     const totals = await Expenditure.aggregate([
       { $match: { owner: new mongoose.Types.ObjectId(req.userId) } },
-      { $group: { _id: '$type', total: { $sum: '$amount' }, count: { $sum: 1 } } }
+      {
+        $group: {
+          _id: { type: '$type', subcategory: { $ifNull: ['$subcategory', null] } },
+          total: { $sum: '$amount' },
+          count: { $sum: 1 }
+        }
+      }
     ]);
-    const totalsById = Object.fromEntries(totals.map((t) => [String(t._id), t]));
-    const withStats = types.map((t) => ({
-      ...t,
-      total: totalsById[String(t._id)]?.total || 0,
-      count: totalsById[String(t._id)]?.count || 0
-    }));
+    const withStats = types.map((t) => {
+      const rows = totals.filter((r) => String(r._id.type) === String(t._id));
+      const subcategories = (t.subcategories || []).map((s) => {
+        const row = rows.find((r) => String(r._id.subcategory) === String(s._id));
+        return { ...s, total: row?.total || 0, count: row?.count || 0 };
+      });
+      return {
+        ...t,
+        subcategories,
+        total: rows.reduce((sum, r) => sum + r.total, 0),
+        count: rows.reduce((sum, r) => sum + r.count, 0)
+      };
+    });
     res.json(withStats);
   } catch (err) {
     console.error(err);
@@ -54,6 +67,64 @@ router.delete('/types/:id', async (req, res) => {
     if (!type) return res.status(404).json({ error: 'Expenditure type not found' });
     await Expenditure.deleteMany({ type: type._id, owner: req.userId });
     res.json({ success: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ---------- subcategories of a type ----------
+
+router.post('/types/:id/subcategories', async (req, res) => {
+  try {
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    if (!name) return res.status(400).json({ error: 'Subcategory name is required' });
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ error: 'Expenditure type not found' });
+    }
+
+    // The duplicate check is part of the update itself, so a double click
+    // can't add the same name twice.
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const type = await ExpenditureType.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        owner: req.userId,
+        'subcategories.name': { $not: new RegExp(`^${escaped}$`, 'i') }
+      },
+      { $push: { subcategories: { name } } },
+      { new: true, runValidators: true }
+    );
+    if (!type) {
+      const existing = await ExpenditureType.findOne({ _id: req.params.id, owner: req.userId });
+      if (!existing) return res.status(404).json({ error: 'Expenditure type not found' });
+      return res.status(400).json({ error: `${existing.name} already has "${name}"` });
+    }
+    res.status(201).json(type);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Deleting a subcategory keeps its entries: they stay under the type with no subcategory
+router.delete('/types/:id/subcategories/:subId', async (req, res) => {
+  try {
+    const { id, subId } = req.params;
+    if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(subId)) {
+      return res.status(404).json({ error: 'Subcategory not found' });
+    }
+    const type = await ExpenditureType.findOneAndUpdate(
+      { _id: id, owner: req.userId, 'subcategories._id': subId },
+      { $pull: { subcategories: { _id: subId } } },
+      { new: true }
+    );
+    if (!type) return res.status(404).json({ error: 'Subcategory not found' });
+    await Expenditure.updateMany(
+      { owner: req.userId, type: id, subcategory: subId },
+      { $set: { subcategory: null } }
+    );
+    res.json(type);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
@@ -120,17 +191,21 @@ router.get('/summary', async (req, res) => {
 
 router.post('/', async (req, res) => {
   try {
-    const { date, type, amount, notes } = req.body;
+    const { date, type, subcategory, amount, notes } = req.body;
     if (!type || amount == null) {
       return res.status(400).json({ error: 'type and amount are required' });
     }
     const expenditureType = await ExpenditureType.findOne({ _id: type, owner: req.userId });
     if (!expenditureType) return res.status(400).json({ error: 'Expenditure type not found' });
+    if (subcategory && !expenditureType.subcategories.some((s) => String(s._id) === String(subcategory))) {
+      return res.status(400).json({ error: `Subcategory not found under ${expenditureType.name}` });
+    }
 
     const expenditure = await Expenditure.create({
       owner: req.userId,
       date: date ? new Date(date) : new Date(),
       type,
+      subcategory: subcategory || null,
       amount,
       notes
     });
